@@ -926,6 +926,34 @@ def break_wide_fragments(
     return result
 
 
+def estimate_staff_line_spacing(staff_mask: NDArray, column_step: int = 8) -> float | None:
+    """
+    Most common vertical distance between neighbouring staff lines (centre to centre) in the
+    staff segmentation mask, sampled over every `column_step`-th column. Within a staff four
+    such gaps repeat in every column, so the mode is the line spacing; gaps between staffs are
+    rarer and larger. Returns None when there are too few lines to tell.
+    """
+    gaps: list[int] = []
+    for column in staff_mask[:, ::column_step].T:
+        rows = np.flatnonzero(column > 0)
+        if len(rows) < 2:  # noqa: PLR2004
+            continue
+        run_breaks = np.flatnonzero(np.diff(rows) > 1)
+        starts = np.concatenate(([rows[0]], rows[run_breaks + 1]))
+        ends = np.concatenate((rows[run_breaks], [rows[-1]]))
+        centres = (starts + ends) / 2
+        gaps.extend(int(round(gap)) for gap in np.diff(centres) if 3 <= gap <= 200)  # noqa: PLR2004
+    min_gaps = 20
+    if len(gaps) < min_gaps:
+        return None
+    counts = np.bincount(gaps)
+    mode = int(np.argmax(counts))
+    # Average over the mode and its neighbours to undo the rounding.
+    window = range(max(mode - 1, 0), min(mode + 2, len(counts)))
+    total = sum(counts[g] for g in window)
+    return float(sum(g * counts[g] for g in window) / total)
+
+
 def estimate_unit_size_from_clefs(
     staff_fragments: list[RotatedBoundingBox], clefs_keys: list[RotatedBoundingBox]
 ) -> float | None:

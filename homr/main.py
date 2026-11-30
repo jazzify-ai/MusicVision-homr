@@ -48,6 +48,7 @@ from homr.simple_logging import eprint
 from homr.staff_detection import (
     break_wide_fragments,
     detect_staff,
+    estimate_staff_line_spacing,
     estimate_unit_size_from_clefs,
     make_lines_stronger,
 )
@@ -75,6 +76,10 @@ class PredictedSymbols:
         self.clefs_keys = clefs_keys
         self.stems_rest = stems_rest
         self.bar_lines = bar_lines
+
+
+# A notehead is about one staff space tall; above this ratio the estimate comes from merged heads.
+MAX_NOTEHEAD_TO_LINE_SPACING = 1.5
 
 
 class InvalidProgramArgumentException(Exception):
@@ -357,6 +362,19 @@ def detect_staffs_in_image(
         average_note_head_height = float(
             np.median([notehead.notehead.size[1] for notehead in noteheads_with_stems])
         )
+        # Jazzify: stacked chord notes a third apart merge into one blob twice a notehead's
+        # height. On a page of such dyads the median doubles, every bar line then looks too
+        # short and a page without clefs finds no staff at all. The line spacing can't merge.
+        line_spacing = estimate_staff_line_spacing(predictions.staff)
+        if (
+            line_spacing is not None
+            and average_note_head_height > MAX_NOTEHEAD_TO_LINE_SPACING * line_spacing
+        ):
+            eprint(
+                f"Note head height {average_note_head_height} is implausible for line spacing "
+                f"{line_spacing:.1f}; using the line spacing"
+            )
+            average_note_head_height = line_spacing
     else:
         unit_size = estimate_unit_size_from_clefs(symbols.staff_fragments, symbols.clefs_keys)
         if unit_size is None:
