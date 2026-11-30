@@ -19,6 +19,7 @@ from pydantic import BaseModel
 from homr.main import (
     GpuSupport,
     InvalidProgramArgumentException,
+    NoMusicFoundError,
     ProcessingConfig,
     download_weights,
     process_image,
@@ -27,6 +28,7 @@ from homr.music_xml_generator import XmlGeneratorArguments
 from homr.title_detection import download_ocr_weights
 
 DEFAULT_SOURCE_URL = "https://github.com/Jazzify/MusicVision-homr"
+NO_MUSIC_CODE = "NO_MUSIC_DETECTED"
 
 
 @asynccontextmanager
@@ -137,6 +139,12 @@ def _process_uploaded_homr_request(
             )
     except InvalidProgramArgumentException as exc:
         raise HTTPException(status_code=400, detail={"error": str(exc)}) from exc
+    except NoMusicFoundError as exc:
+        # The input is valid but has no music on it: not a server error, and retrying won't help.
+        raise HTTPException(
+            status_code=422,
+            detail={"error": "No music found", "code": NO_MUSIC_CODE, "message": str(exc)},
+        ) from exc
     except HTTPException:
         raise
     except Exception as exc:

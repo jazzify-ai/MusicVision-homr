@@ -109,6 +109,29 @@ def test_homr_failure_returns_structured_error(monkeypatch: MonkeyPatch) -> None
     }
 
 
+def test_image_without_music_returns_422_with_code(monkeypatch: MonkeyPatch) -> None:
+    monkeypatch.setenv("HOMR_PRELOAD_MODELS", "false")
+
+    def no_music(*, input_path: Path, output_dir: Path, geometry_only: bool) -> None:
+        raise service.NoMusicFoundError("No staffs found")
+
+    monkeypatch.setattr(service, "_run_homr", no_music)
+
+    with TestClient(service.app) as client:
+        response = client.post(
+            "/v1/omr/upload",
+            data={"job_id": "job-1", "mode": "full"},
+            files={"file": ("preprocessed.png", b"fake-image", "image/png")},
+        )
+
+    assert response.status_code == 422
+    assert response.json()["detail"] == {
+        "error": "No music found",
+        "code": "NO_MUSIC_DETECTED",
+        "message": "No staffs found",
+    }
+
+
 def _fake_run_homr(*, input_path: Path, output_dir: Path, geometry_only: bool) -> None:
     assert input_path.name == "input.png"
     assert input_path.read_bytes() == b"fake-image"

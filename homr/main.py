@@ -86,6 +86,10 @@ class InvalidProgramArgumentException(Exception):
     """Raise this exception for issues which the user can address."""
 
 
+class NoMusicFoundError(Exception):
+    """The image has no staff or no musical symbols to read (e.g. a title card or a photo)."""
+
+
 class GpuSupport(Enum):
     No = "no"
     AUTO = "auto"
@@ -378,7 +382,7 @@ def detect_staffs_in_image(
     else:
         unit_size = estimate_unit_size_from_clefs(symbols.staff_fragments, symbols.clefs_keys)
         if unit_size is None:
-            raise Exception("No noteheads or clefs found")
+            raise NoMusicFoundError("No noteheads or clefs found")
         average_note_head_height = unit_size
     eprint("Average note head height: " + str(average_note_head_height))
 
@@ -406,7 +410,7 @@ def detect_staffs_in_image(
         predictions.symbols,
     )
     if len(staffs) == 0:
-        raise Exception("No staffs found")
+        raise NoMusicFoundError("No staffs found")
     if config.title_detection and detect_title_text:
         title_future: Future[str] | None = detect_title(debug, staffs[0])
     else:
