@@ -214,11 +214,16 @@ def process_image(
     processed_image_path: str | None = None,
     geometry_only: bool = False,
     carry: dict | None = None,
+    decoding_json_path: str | None = None,
 ) -> str | None:
-    """Process one page. ``carry`` shares the clef/key context between pages of one document."""
+    """Process one page. ``carry`` shares the clef/key context between pages of one document.
+
+    ``decoding_json_path`` receives the Jazzify decoding record: per staff its position on the
+    page and the final beam candidates with their scores (for training on corrected results).
+    """
     # Jazzify: lead-sheet decoding changes, see homr/jazzify/__init__.py.
-    with jazzify.jazzify_processing(sys.modules[__name__], carry):
-        return _process_image(
+    with jazzify.jazzify_processing(sys.modules[__name__], carry) as evidence:
+        result = _process_image(
             image_path,
             config,
             xml_generator_args,
@@ -226,6 +231,9 @@ def process_image(
             processed_image_path=processed_image_path,
             geometry_only=geometry_only,
         )
+    if decoding_json_path is not None and evidence and not geometry_only:
+        jazzify.write_decoding_record(evidence, decoding_json_path)
+    return result
 
 
 def _process_image(
