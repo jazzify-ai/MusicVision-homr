@@ -526,6 +526,35 @@ def add_beams(root: ET.Element) -> int:
 # --------------------------------------------------------------------------------------------
 
 
+def symbol_text(symbol: Any) -> str:
+    """One decoded symbol in the vocabulary's text form, e.g. ``note_4 D5 # _ _ upper``
+    (rhythm, pitch, lift, articulation, slur, position)."""
+    return " ".join(
+        str(part)
+        for part in (
+            symbol.rhythm,
+            symbol.pitch,
+            symbol.lift,
+            symbol.articulation,
+            symbol.slur,
+            symbol.position,
+        )
+    )
+
+
+def _staff_bbox(staff: Any) -> list[float] | None:
+    members = getattr(staff, "staffs", None) or [staff]
+    try:
+        return [
+            float(min(m.min_x for m in members)),
+            float(min(m.min_y for m in members)),
+            float(max(m.max_x for m in members)),
+            float(max(m.max_y for m in members)),
+        ]
+    except AttributeError:
+        return None
+
+
 @dataclass
 class _Hyp:
     symbols: list[Any]
@@ -788,8 +817,21 @@ def _make_generate(options: DecodeOptions, page: _PageState, evidence: dict):
                     )
             expanded.sort(key=lambda h: h.score, reverse=True)
             beams = expanded[:beam_width]
-        best = max(beams, key=lambda h: h.score)
+        ranked = sorted(beams, key=lambda h: h.score, reverse=True)
+        best = ranked[0]
         page.staffs[-1]["decode"] = {
+            # The final beam, best first: the readings the decoder kept for this staff.
+            # score = model log-probability minus the bar/meter penalties (what ranks them).
+            "candidates": [
+                {
+                    "score": hyp.score,
+                    "model_log_prob": hyp.score + sum(p["penalty"] for p in hyp.penalties),
+                    "penalties": hyp.penalties,
+                    "complete": hyp.done,
+                    "symbols": [symbol_text(s) for s in hyp.symbols],
+                }
+                for hyp in ranked
+            ],
             "pass": page.pass_name,
             "beam_width": beam_width,
             "bar_penalty": weight,
@@ -941,6 +983,9 @@ def decoding_experiment(hm, options: DecodeOptions, carry: dict | None = None) -
         )
         record = {
             "staff_index": index,
+            # Where this staff sits on the page, in the coordinates of geometry.json
+            # ("homr_processed_image"), so decoded bars can be matched to image crops.
+            "bbox": _staff_bbox(staff),
             "leading_clef_key_anchor": has_anchor,
             "forced_prefix": page.prefix,
         }

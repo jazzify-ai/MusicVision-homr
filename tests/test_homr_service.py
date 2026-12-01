@@ -109,6 +109,29 @@ def test_homr_failure_returns_structured_error(monkeypatch: MonkeyPatch) -> None
     }
 
 
+def test_full_upload_includes_decoding_record_when_written(monkeypatch: MonkeyPatch) -> None:
+    monkeypatch.setenv("HOMR_PRELOAD_MODELS", "false")
+
+    def run_with_record(*, input_path: Path, output_dir: Path, geometry_only: bool) -> None:
+        _fake_run_homr(input_path=input_path, output_dir=output_dir, geometry_only=geometry_only)
+        (output_dir / "decoding.json").write_text('{"format": "jazzify-decoding/1"}', encoding="utf-8")
+
+    monkeypatch.setattr(service, "_run_homr", run_with_record)
+
+    with TestClient(service.app) as client:
+        response = client.post(
+            "/v1/omr/upload",
+            data={"job_id": "job-1", "mode": "full"},
+            files={"file": ("preprocessed.png", b"fake-image", "image/png")},
+        )
+
+    assert response.status_code == 200
+    entries = _zip_entries(response.content)
+    assert json.loads(entries["decoding.json"]) == {"format": "jazzify-decoding/1"}
+    # The manifest lists only the required artifacts, so older clients see no change.
+    assert "decoding_json_path" not in json.loads(entries["manifest.json"])["artifacts"]
+
+
 def _fake_run_homr(*, input_path: Path, output_dir: Path, geometry_only: bool) -> None:
     assert input_path.name == "input.png"
     assert input_path.read_bytes() == b"fake-image"

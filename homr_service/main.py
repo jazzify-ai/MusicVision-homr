@@ -27,6 +27,7 @@ from homr.music_xml_generator import XmlGeneratorArguments
 from homr.title_detection import download_ocr_weights
 
 DEFAULT_SOURCE_URL = "https://github.com/Jazzify/MusicVision-homr"
+DECODING_JSON = "decoding.json"
 
 
 @asynccontextmanager
@@ -158,6 +159,7 @@ def _process_uploaded_homr_request(
 def _run_homr(*, input_path: Path, output_dir: Path, geometry_only: bool) -> None:
     geometry_json_path = output_dir / "geometry.json"
     processed_image_path = output_dir / "homr_processed.png"
+    decoding_json_path = output_dir / DECODING_JSON
     config = ProcessingConfig(
         enable_debug=False,
         enable_cache=False,
@@ -177,6 +179,7 @@ def _run_homr(*, input_path: Path, output_dir: Path, geometry_only: bool) -> Non
         geometry_json_path=str(geometry_json_path),
         processed_image_path=str(processed_image_path),
         geometry_only=geometry_only,
+        decoding_json_path=None if geometry_only else str(decoding_json_path),
     )
     if not geometry_only:
         generated_musicxml_path = input_path.with_suffix(".musicxml")
@@ -203,6 +206,9 @@ def _build_artifact_zip(
             archive.write(output_dir / "score.musicxml", "score.musicxml")
         archive.write(output_dir / "geometry.json", "geometry.json")
         archive.write(output_dir / "homr_processed.png", "homr_processed.png")
+        # Optional: absent when Jazzify decoding is off. Clients that don't know it ignore it.
+        if not geometry_only and (output_dir / DECODING_JSON).exists():
+            archive.write(output_dir / DECODING_JSON, DECODING_JSON)
     return zip_path.read_bytes()
 
 

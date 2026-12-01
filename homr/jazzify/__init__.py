@@ -28,6 +28,7 @@ Measured before porting (2026-11-12): Airegin 37/38 exact bars (from 29 on run 3
 
 from __future__ import annotations
 
+import json
 import os
 import xml.etree.ElementTree as ET
 from collections.abc import Iterator
@@ -75,6 +76,15 @@ def jazzify_processing(
         decoding_experiment(main_module, options, carry) as decoding,
     ):
         yield {"refinement": refinement, "decoding": decoding}
+
+
+def write_decoding_record(evidence: dict, path: str | Path) -> None:
+    """Write the per-page decoding record (staff positions, beam candidates) as JSON.
+
+    Values the encoder can't represent (e.g. numpy scalars) are written as strings.
+    """
+    record = {"format": "jazzify-decoding/1", **evidence}
+    Path(path).write_text(json.dumps(record, default=str), encoding="utf-8")
 
 
 def postprocess_musicxml(path: str | Path) -> dict:
