@@ -29,7 +29,7 @@ jobs:
 
       - name: Install poetry
         run: |
-          python -m pip install poetry==1.8.5
+          python -m pip install poetry==2.4.1  # matches poetry.lock (PEP 621 pyproject)
           poetry self add "poetry-dynamic-versioning[plugin]"
 
       - name: Install dependencies
@@ -37,7 +37,7 @@ jobs:
           poetry check --no-ansi
           poetry config virtualenvs.in-project true
           poetry config virtualenvs.create true
-          poetry install
+          poetry install --extras cpu  # onnxruntime is an extra since dbd17e23
 
       - name: CI
         run: make ci
