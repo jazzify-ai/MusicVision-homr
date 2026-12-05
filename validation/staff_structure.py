@@ -274,7 +274,7 @@ def _detect_staffs_per_system(image_path: str) -> dict[str, Any]:
 
     try:
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-            detected = detect_staffs_in_image(image_path, config)[0]
+            detected = detect_staffs_in_image(image_path, config).multi_staffs
             final = _ensure_same_number_of_staffs(detected)
     except Exception as e:
         return {"error": repr(e)[:200]}

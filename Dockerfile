@@ -24,7 +24,8 @@ COPY pyproject.toml README.md LICENSE MODIFICATIONS.md ./
 COPY homr ./homr
 COPY homr_service ./homr_service
 
-RUN pip install --no-cache-dir .
+# onnxruntime is the "cpu" extra since the upstream dbd17e23 upgrade.
+RUN pip install --no-cache-dir ".[cpu]"
 
 RUN python -m homr.main --init
 

@@ -622,9 +622,7 @@ def _make_generate(options: DecodeOptions, page: _PageState, evidence: dict):
                     "lifts": np.array([[lf]], dtype=np.int64),
                     "articulations": np.array([[a]], dtype=np.int64),
                     "slurs": np.array([[sl]], dtype=np.int64),
-                    "context": np.ascontiguousarray(
-                        context_full if step == 0 else context_reduced
-                    ),
+                    "context": np.ascontiguousarray(context_full if step == 0 else context_reduced),
                     "cache_len": np.array([step], dtype=np.int64),
                 }
                 # A fresh binding per run is required: reusing self.io_binding lets ORT write a

@@ -37,7 +37,7 @@ jobs:
           poetry check --no-ansi
           poetry config virtualenvs.in-project true
           poetry config virtualenvs.create true
-          poetry install
+          poetry install --extras cpu  # onnxruntime is an extra since dbd17e23
 
       - name: CI
         run: make ci

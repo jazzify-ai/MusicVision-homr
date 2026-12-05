@@ -27,8 +27,8 @@ def score(symbols: list[EncodedSymbol]) -> ET.Element:
     return xml
 
 
-def marks(element: ET.Element, path: str) -> list[str | None]:
-    return [child.get("type") for child in element.findall(path)]
+def marks(element: ET.Element, path: str) -> list[str]:
+    return [child.get("type", "") for child in element.findall(path)]
 
 
 def test_tie_has_both_playback_and_notation_endpoints() -> None:
