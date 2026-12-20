@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 from pytest import MonkeyPatch
 
 import homr_service.main as service
+from homr.main import NoMusicFoundError
 
 
 def test_health_and_source(monkeypatch: MonkeyPatch) -> None:
@@ -138,7 +139,7 @@ def test_image_without_music_returns_422_with_code(monkeypatch: MonkeyPatch) -> 
     monkeypatch.setenv("HOMR_PRELOAD_MODELS", "false")
 
     def no_music(*, input_path: Path, output_dir: Path, geometry_only: bool) -> None:
-        raise service.NoMusicFoundError("No staffs found")
+        raise NoMusicFoundError("No staffs found")
 
     monkeypatch.setattr(service, "_run_homr", no_music)
 
