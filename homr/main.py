@@ -86,6 +86,10 @@ class InvalidProgramArgumentException(Exception):
     """Raise this exception for issues which the user can address."""
 
 
+class NoMusicFoundError(Exception):
+    """The image has no staff or no musical symbols to read (e.g. a title card or a photo)."""
+
+
 class GpuSupport(Enum):
     No = "no"
     AUTO = "auto"
@@ -214,11 +218,16 @@ def process_image(
     processed_image_path: str | None = None,
     geometry_only: bool = False,
     carry: dict | None = None,
+    decoding_json_path: str | None = None,
 ) -> str | None:
-    """Process one page. ``carry`` shares the clef/key context between pages of one document."""
+    """Process one page. ``carry`` shares the clef/key context between pages of one document.
+
+    ``decoding_json_path`` receives the Jazzify decoding record: per staff its position on the
+    page and the final beam candidates with their scores (for training on corrected results).
+    """
     # Jazzify: lead-sheet decoding changes, see homr/jazzify/__init__.py.
-    with jazzify.jazzify_processing(sys.modules[__name__], carry):
-        return _process_image(
+    with jazzify.jazzify_processing(sys.modules[__name__], carry) as evidence:
+        result = _process_image(
             image_path,
             config,
             xml_generator_args,
@@ -226,6 +235,9 @@ def process_image(
             processed_image_path=processed_image_path,
             geometry_only=geometry_only,
         )
+    if decoding_json_path is not None and evidence and not geometry_only:
+        jazzify.write_decoding_record(evidence, decoding_json_path)
+    return result
 
 
 def _process_image(
@@ -378,7 +390,7 @@ def detect_staffs_in_image(
     else:
         unit_size = estimate_unit_size_from_clefs(symbols.staff_fragments, symbols.clefs_keys)
         if unit_size is None:
-            raise Exception("No noteheads or clefs found")
+            raise NoMusicFoundError("No noteheads or clefs found")
         average_note_head_height = unit_size
     eprint("Average note head height: " + str(average_note_head_height))
 
@@ -406,7 +418,7 @@ def detect_staffs_in_image(
         predictions.symbols,
     )
     if len(staffs) == 0:
-        raise Exception("No staffs found")
+        raise NoMusicFoundError("No staffs found")
     if config.title_detection and detect_title_text:
         title_future: Future[str] | None = detect_title(debug, staffs[0])
     else:
