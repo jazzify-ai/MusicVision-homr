@@ -10,6 +10,7 @@ from fractions import Fraction
 import numpy as np
 
 from homr import constants
+from homr.octave_lines import OCTAVE_LINE_ATTRIBUTE
 from homr.simple_logging import eprint
 from homr.transformer.vocabulary import (
     EncodedSymbol,
@@ -895,6 +896,8 @@ def build_note_or_rest(
     ET.SubElement(note, "staff").text = str(staff_num)
     # Used for voices and stems, removed at the end of build_part
     note.set(_POSITION_ATTRIBUTE, model_note.position)
+    if model_note.octave_line is not None:
+        note.set(OCTAVE_LINE_ATTRIBUTE, model_note.octave_line)
 
     # The other notes of a group, e.g. in the other staff, aren't part of the tuplet
     is_tuplet = model_duration.actual_notes != model_duration.normal_notes

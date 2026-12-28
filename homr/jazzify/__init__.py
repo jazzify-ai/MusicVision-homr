@@ -20,6 +20,7 @@ What is enabled (letters as in MusicVision-ml-private ``docs/homr_decoding_exper
   read with the key in view ('Round Midnight 14 -> 18/18 with run 12, 2026-11-22). Polish scores
   and sheet-music photos: no page changes by more than 2 points (2026-11-23).
 - Displayed accidentals (``homr.accidentals``).
+- Octave lines, 8va and 8vb (``homr.octave_lines``).
 
 Measured before porting (2026-11-12): Airegin 37/38 exact bars (from 29 on run 331),
 'Round Midnight 15/18 (from 3), Omnibook validation 20% exact bars and EER 41.7% (from 10% /
@@ -36,7 +37,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from types import ModuleType
 
-from homr import accidentals
+from homr import accidentals, octave_lines
 from homr.jazzify.decoding import DecodeOptions, add_beams, decoding_experiment
 from homr.jazzify.refinement import upstream_experiment
 
@@ -94,6 +95,7 @@ def postprocess_musicxml(path: str | Path) -> dict:
     result = {"accidentals_added": accidentals.add_display_accidentals(root)}
     if enabled() and PRODUCTION_OPTIONS.cleanup:
         result["beamed_notes"] = add_beams(root)
+    result["octave_line_notes"] = octave_lines.apply_octave_lines(root)
     ET.indent(tree, space="  ")
     tree.write(path, encoding="UTF-8", xml_declaration=True)
     return result

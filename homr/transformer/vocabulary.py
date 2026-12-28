@@ -378,6 +378,9 @@ class EncodedSymbol:
         self.coordinates = coordinates
         # The coordinates mapped back to the image which was given to homr as input
         self.image_coordinates: tuple[float, float] | None = None
+        # The homr.model.Staff the symbol was read from, and its octave line (homr.octave_lines)
+        self.staff: object | None = None
+        self.octave_line: str | None = None
         self._duration: SymbolDuration | None = None
 
     def is_control_symbol(self) -> bool:

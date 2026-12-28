@@ -37,6 +37,7 @@ from homr.model import InputPredictions, MultiStaff
 from homr.music_xml_generator import XmlGeneratorArguments, generate_xml
 from homr.noise_filtering import filter_predictions
 from homr.note_detection import add_notes_to_staffs, combine_noteheads_with_stems
+from homr.octave_lines import mark_octave_lines
 from homr.onnx_providers import coreml_available, cuda_available, rocm_available
 from homr.pdf_utils import render_pdf_to_image
 from homr.point_mapping import PointMapping, chain, undo_crop, undo_resize
@@ -57,6 +58,7 @@ from homr.staff_position_save_load import load_staff_positions, save_staff_posit
 from homr.system_repair import repair_systems
 from homr.title_detection import detect_title, download_ocr_weights
 from homr.transformer.configs import Config, default_config
+from homr.transformer.vocabulary import EncodedSymbol
 from homr.type_definitions import NDArray
 
 os.environ["TF_CPP_MIN_LOG_LEVEL"] = "3"
@@ -315,6 +317,9 @@ def _process_image(
             page_to_input_image=to_input_image,
         )
 
+        if jazzify.enabled():
+            _mark_octave_lines(image_path, multi_staffs, result_staffs, to_input_image)
+
         title = title_future.result(60) if title_future is not None else ""
         eprint("Found title:", title)
 
@@ -452,6 +457,20 @@ def detect_staffs_in_image(
         bar_line_boxes=bar_line_boxes,
         to_input_image=to_input_image,
     )
+
+
+def _mark_octave_lines(
+    image_path: str,
+    multi_staffs: list[MultiStaff],
+    voices: list[list[EncodedSymbol]],
+    page_to_input_image: PointMapping,
+) -> None:
+    gray = cv2.imread(image_path, cv2.IMREAD_GRAYSCALE)
+    if gray is None:
+        return
+    staffs = [staff for row in multi_staffs for staff in row.staffs]
+    lines = mark_octave_lines(gray, staffs, voices, page_to_input_image)
+    eprint("Found octave lines:", len(lines))
 
 
 def _write_geometry_artifacts(

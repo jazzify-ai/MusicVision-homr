@@ -241,6 +241,7 @@ def parse_staff_image(
     eprint("Running TrOmr inference on staff image", index)
     result = parse_staff_tromr(staff_image=staff_image, staff=transformed_staff, config=config)
     for symbol in result:
+        symbol.staff = staff
         center = _get_symbol_center(symbol)
         if center is not None:
             symbol.image_coordinates = page_to_input_image(staff_to_page(center))
