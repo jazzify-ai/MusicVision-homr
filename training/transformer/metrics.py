@@ -18,7 +18,11 @@ LOSS_COMPONENTS = [
     "loss_position",
     "loss_articulations",
     "loss_slurs",
+    "loss_printed",
 ]
+
+
+PRINTED_MARKS = ["printed_accidentals", "printed_tuplets"]
 
 
 class HomrTrainer(Trainer):
@@ -42,6 +46,9 @@ class HomrTrainer(Trainer):
         self._eval_loss_count: dict[str, int] = defaultdict(int)
         self._acc_correct: dict[str, int] = defaultdict(int)
         self._acc_total: dict[str, int] = defaultdict(int)
+
+        self._printed_correct: dict[str, int] = defaultdict(int)
+        self._printed_total: dict[str, int] = defaultdict(int)
 
         self._rhythm_map = map_rhythm_symbol_with_position()
 
@@ -159,6 +166,16 @@ class HomrTrainer(Trainer):
                 self._acc_correct["pitch_nonposRhy"] += int((is_correct & is_nonpos).sum().item())
                 self._acc_total["pitch_nonposRhy"] += int(is_nonpos.sum().item())
 
+        # Kept out of the overall accuracy: only some pages have these labels
+        for name, logits in zip(PRINTED_MARKS, outputs["printed_logits"], strict=True):
+            if name not in inputs:
+                continue
+            labels = inputs[name][:, 1:]
+            correct_labels = logits.argmax(dim=-1) == labels
+            for suffix, selected in (("", labels >= 0), ("_found", labels > 0)):
+                self._printed_correct[name + suffix] += int((correct_labels & selected).sum())
+                self._printed_total[name + suffix] += int(selected.sum())
+
     def _all_reduce(self, d: dict[str, float]) -> None:
         if not self._distribute.enabled or not d:
             return
@@ -179,6 +196,8 @@ class HomrTrainer(Trainer):
         self._eval_loss_count.clear()
         self._acc_correct.clear()
         self._acc_total.clear()
+        self._printed_correct.clear()
+        self._printed_total.clear()
 
         output = super().evaluation_loop(
             *args,
@@ -191,6 +210,8 @@ class HomrTrainer(Trainer):
             self._eval_loss_count,
             self._acc_correct,
             self._acc_total,
+            self._printed_correct,
+            self._printed_total,
         ]:
             self._all_reduce(accumulator)
 
@@ -207,6 +228,10 @@ class HomrTrainer(Trainer):
                 output.metrics[f"{metric_key_prefix}_{k}_accuracy"] = (
                     self._acc_correct[k] / self._acc_total[k]
                 )
+
+        for k, total in self._printed_total.items():
+            if total > 0:
+                output.metrics[f"{metric_key_prefix}_{k}"] = self._printed_correct[k] / total
 
         # Overall token-weighted (micro) accuracy
         total_correct = sum(self._acc_correct.values())

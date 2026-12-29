@@ -545,6 +545,16 @@ def rebalance_measure_voices(measure: ET.Element) -> None:
 
 
 # The position of the model (e.g. upper2) of a note while the part is built
+# Lift of a note with a printed accidental, a note without a lift got a natural sign
+ACCIDENTAL_NAMES = {
+    empty: "natural",
+    "N": "natural",
+    "#": "sharp",
+    "##": "double-sharp",
+    "b": "flat",
+    "bb": "flat-flat",
+}
+
 _POSITION_ATTRIBUTE = "homr-position"
 
 
@@ -790,6 +800,8 @@ def build_articulations(
                 xml_articulations.append(ET.Element("caesura"))
             elif articulation == "doit":
                 xml_articulations.append(ET.Element("doit"))
+            elif articulation in ("scoop", "falloff", "plop"):
+                xml_articulations.append(ET.Element(articulation))
             elif articulation == "slurStart":
                 ET.SubElement(notation, "slur", type="start")
             elif articulation == "slurStop":
@@ -885,10 +897,14 @@ def build_note_or_rest(
     for _ in range(model_duration.dots):
         ET.SubElement(note, "dot")
 
+    if model_note.printed_accidental and model_note.lift in ACCIDENTAL_NAMES:
+        ET.SubElement(note, "accidental").text = ACCIDENTAL_NAMES[model_note.lift]
+
     if model_duration.actual_notes != model_duration.normal_notes:
         time_mod = ET.SubElement(note, "time-modification")
-        ET.SubElement(time_mod, "actual-notes").text = str(model_duration.actual_notes)
-        ET.SubElement(time_mod, "normal-notes").text = str(model_duration.normal_notes)
+        scale = 2 if model_note.in_sextuplet else 1  # 6 in the time of 4, not 3 of 2
+        ET.SubElement(time_mod, "actual-notes").text = str(model_duration.actual_notes * scale)
+        ET.SubElement(time_mod, "normal-notes").text = str(model_duration.normal_notes * scale)
 
     staff_num = get_staff(model_note)
     slur_number = staff_num
@@ -1256,12 +1272,54 @@ class TupletParser:
         if left_over:
             # An incomplete tuplet, e.g. one note too many, still has tuplet durations
             tuplets.append((left_over[0], left_over[-1]))
+        tuplets = TupletParser._join_sextuplets(groups, position, tuplets)
         for first, last in tuplets:
             if first == last:
                 groups[first].tuplet_marks[position] = "start_stop"
             else:
                 groups[first].tuplet_marks[position] = "start"
                 groups[last].tuplet_marks[position] = "stop"
+
+    @staticmethod
+    def _join_sextuplets(
+        groups: list[SymbolChord], position: str, tuplets: list[tuple[int, int]]
+    ) -> list[tuple[int, int]]:
+        """Two triplets under a printed 6 are one sextuplet. Without the number they stay two."""
+
+        def symbols_of(first: int, last: int) -> list[EncodedSymbol]:
+            return [
+                s
+                for group in groups[first : last + 1]
+                for s in group.symbols
+                if s.position == position and TupletParser._is_tuplet(s)
+            ]
+
+        def number_and_length(tuplet: tuple[int, int]) -> tuple[int, Fraction]:
+            symbols = symbols_of(*tuplet)
+            number = max((s.printed_tuplet or 0 for s in symbols), default=0)
+            # One duration per group, chord notes sound together
+            durations = [
+                duration.fraction
+                for group in groups[tuplet[0] : tuplet[1] + 1]
+                if (duration := TupletParser.get_duration_at(group, position)) is not None
+            ]
+            return number, sum(durations, Fraction(0))
+
+        result: list[tuple[int, int]] = []
+        index = 0
+        while index < len(tuplets):
+            current = tuplets[index]
+            number, length = number_and_length(current)
+            if number == 6 and index + 1 < len(tuplets):
+                following = tuplets[index + 1]
+                if number_and_length(following) == (0, length):
+                    current = (current[0], following[1])
+                    for symbol in symbols_of(*current):
+                        symbol.in_sextuplet = symbol.get_duration().actual_notes == 3
+                    index += 1
+            result.append(current)
+            index += 1
+        return result
 
     @staticmethod
     def _split(

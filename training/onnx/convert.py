@@ -6,6 +6,7 @@ from torch.export import Dim
 from homr.segmentation.config import segnet_path_onnx, segnet_path_torch
 from homr.simple_logging import eprint
 from homr.transformer.configs import Config
+from homr.transformer.decoder_inference import PRINTED_OUTPUTS
 from training.architecture.segmentation.model import create_segnet  # type: ignore
 from training.architecture.transformer.decoder import (
     ScoreTransformerWrapper,
@@ -47,7 +48,7 @@ class DecoderWrapper(torch.nn.Module):
             out_positions,
             out_articulations,
             out_slurs,
-            _x,
+            x,
             attention,
             *cache,
         ) = self.model(
@@ -71,6 +72,8 @@ class DecoderWrapper(torch.nn.Module):
             out_slurs,
             attention,
             *cache,
+            self.model.to_logits_printed_accidentals(x),
+            self.model.to_logits_printed_tuplets(x),
         )
 
 
@@ -182,6 +185,7 @@ def convert_decoder(overwrite: bool) -> str | None:
             "out_slurs",
             "attention",
             *kv_output_names,
+            *PRINTED_OUTPUTS,
         ],
         dynamic_axes=dynamic_axes,
         opset_version=18,

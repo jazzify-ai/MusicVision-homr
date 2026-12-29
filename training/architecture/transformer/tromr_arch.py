@@ -7,6 +7,7 @@ from homr.transformer.configs import Config
 from homr.transformer.vocabulary import EncodedSymbol
 from training.architecture.transformer.decoder import get_decoder
 from training.architecture.transformer.encoder import get_encoder
+from training.transformer.carry_over import carry_over_weights
 
 
 class TrOMR(nn.Module):
@@ -96,11 +97,10 @@ def load_model(config: Config) -> TrOMR:
         with safetensors.safe_open(checkpoint_path, framework="pt", device=0) as f:
             for k in f.keys():
                 tensors[k] = f.get_tensor(k)
-        model.load_state_dict(tensors, strict=False)
+        model.load_state_dict(carry_over_weights(tensors, model)[0], strict=False)
     else:
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-        model.load_state_dict(
-            torch.load(checkpoint_path, map_location=device, weights_only=True), strict=False
-        )
+        state = torch.load(checkpoint_path, map_location=device, weights_only=True)
+        model.load_state_dict(carry_over_weights(state, model)[0], strict=False)
     model.to(torch.device("cuda" if torch.cuda.is_available() else "cpu"))
     return model

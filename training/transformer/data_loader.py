@@ -7,7 +7,7 @@ import numpy as np
 from homr.simple_logging import eprint
 from homr.staff_parsing import add_image_into_tr_omr_canvas
 from homr.transformer.configs import Config, default_config
-from homr.transformer.vocabulary import Vocabulary
+from homr.transformer.vocabulary import Vocabulary, split_long_rests
 from training.transformer.image_utils import (
     distort_image,
     ndarray_to_tensor,
@@ -28,7 +28,16 @@ script_location = os.path.dirname(os.path.realpath(__file__))
 
 git_root = os.path.join(script_location, "..", "..")
 
-label_names = ["rhythms", "positions", "lifts", "pitchs", "articulations", "slurs"]
+label_names = [
+    "rhythms",
+    "positions",
+    "lifts",
+    "pitchs",
+    "articulations",
+    "slurs",
+    "printed_accidentals",
+    "printed_tuplets",
+]
 
 MAX_ALLOWED_LEDGER_LINES = 5
 
@@ -102,6 +111,8 @@ class DataLoader:
             "articulations": tokens.articulations,
             "slurs": tokens.slurs,
             "mask": tokens.mask,
+            "printed_accidentals": tokens.printed_accidentals,
+            "printed_tuplets": tokens.printed_tuplets,
         }
         return result
 
@@ -116,7 +127,7 @@ def _filter_valid_samples(samples: list[str]) -> list[str]:
     for entry in samples:
         image, token_file = entry.strip().split(",")
         tokens = read_tokens(token_file)
-        if len(tokens) > default_config.max_seq_len - 2:
+        if len(split_long_rests(tokens)) > default_config.max_seq_len - 2:
             too_long_count += 1
             continue
         if max_ledger_lines(tokens) > MAX_ALLOWED_LEDGER_LINES:

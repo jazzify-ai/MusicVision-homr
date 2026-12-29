@@ -5,7 +5,12 @@ import torch.nn.functional as F
 from torch import nn
 
 from homr.transformer.configs import Config
-from homr.transformer.vocabulary import EncodedSymbol, has_rhythm_symbol_a_position
+from homr.transformer.vocabulary import (
+    PRINTED_TUPLETS,
+    EncodedSymbol,
+    has_rhythm_symbol_a_position,
+    merge_long_rests,
+)
 from training.architecture.transformer.custom_x_transformer import (
     AbsolutePositionalEmbedding,
     AttentionLayers,
@@ -67,6 +72,10 @@ class ScoreTransformerWrapper(nn.Module):
         self.to_logits_position = nn.Linear(dim, config.num_position_tokens)
         self.to_logits_articulations = nn.Linear(dim, config.num_articulation_tokens)
         self.to_logits_slurs = nn.Linear(dim, config.num_slur_tokens)
+        # What is printed next to a note. These are outputs only and aren't fed back
+        # into the decoder, so they can't change how the music itself is read.
+        self.to_logits_printed_accidentals = nn.Linear(dim, 2)
+        self.to_logits_printed_tuplets = nn.Linear(dim, len(PRINTED_TUPLETS))
         self.init_()
 
     def init_(self) -> None:
@@ -317,7 +326,7 @@ class ScoreDecoder(nn.Module):
             else:
                 context = context_later
 
-            rhythmsp, pitchsp, liftsp, positionsp, articulationsp, slursp, _, _, cache = self.net(
+            rhythmsp, pitchsp, liftsp, positionsp, articulationsp, slursp, x, _, cache = self.net(
                 rhythms=x_rhythm,
                 pitchs=x_pitch,
                 lifts=x_lift,
@@ -357,6 +366,12 @@ class ScoreDecoder(nn.Module):
                 slur=slur_token[0],
                 position=position_token[0],
             )
+            if symbol.rhythm.startswith("note"):
+                accidental = self.net.to_logits_printed_accidentals(x[:, -1, :]).argmax()
+                symbol.printed_accidental = bool(accidental.item())
+            if symbol.rhythm.startswith(("note", "rest")):
+                tuplet = self.net.to_logits_printed_tuplets(x[:, -1, :]).argmax()
+                symbol.printed_tuplet = PRINTED_TUPLETS[int(tuplet.item())]
             symbols.append(symbol)
 
             out_lift = torch.cat((out_lift, lift_sample), dim=-1)
@@ -367,7 +382,7 @@ class ScoreDecoder(nn.Module):
             mask = F.pad(mask, (0, 1), value=True)
 
         self.net.train(was_training)
-        return symbols
+        return merge_long_rests(symbols)
 
     def forward(
         self,
@@ -379,6 +394,8 @@ class ScoreDecoder(nn.Module):
         positions: torch.Tensor,
         mask: torch.Tensor,
         sampling_prob: float = 1.0,
+        printed_accidentals: torch.Tensor | None = None,
+        printed_tuplets: torch.Tensor | None = None,
         **kwargs: Any,
     ) -> dict[str, Any]:
         liftsi = lifts[:, :-1]
@@ -483,6 +500,11 @@ class ScoreDecoder(nn.Module):
         loss_articulations = alpha * self.cross_entropy(articulationsp, articulationso)
         loss_slurs = alpha * self.cross_entropy(slursp, slurso)
         loss_position = alpha * self.cross_entropy(positionsp, positionso)
+        accidentalsp = self.net.to_logits_printed_accidentals(x)
+        tupletsp = self.net.to_logits_printed_tuplets(x)
+        loss_printed = self._printed_loss(accidentalsp, printed_accidentals) + self._printed_loss(
+            tupletsp, printed_tuplets
+        )
         loss = (
             loss_rhythm
             + loss_pitch
@@ -491,6 +513,7 @@ class ScoreDecoder(nn.Module):
             + loss_slurs
             + loss_position
             + loss_consist
+            + loss_printed
         )
 
         return {
@@ -501,9 +524,21 @@ class ScoreDecoder(nn.Module):
             "loss_position": loss_position,
             "loss_articulations": loss_articulations,
             "loss_slurs": loss_slurs,
+            "loss_printed": loss_printed,
             "loss": loss,
+            "printed_logits": (accidentalsp, tupletsp),
             "logits": (rhythmsp, pitchsp, liftsp, positionsp, articulationsp, slursp),
         }
+
+    def _printed_loss(self, logits: torch.Tensor, labels: torch.Tensor | None) -> torch.Tensor:
+        """Averages over the known labels, zero for a batch of only pages without them."""
+        if labels is None:
+            return logits.sum() * 0.0
+        target = labels[:, 1:]
+        total = F.cross_entropy(
+            logits.transpose(1, 2), target, reduction="sum", ignore_index=self.ignore_index
+        )
+        return total / (target != self.ignore_index).sum().clamp(min=1)
 
     def calConsistencyLoss(
         self,

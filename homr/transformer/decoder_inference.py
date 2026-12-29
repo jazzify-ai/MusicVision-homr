@@ -6,8 +6,27 @@ import onnxruntime as ort
 from homr.onnx_providers import gpu_providers
 from homr.simple_logging import eprint
 from homr.transformer.configs import Config
-from homr.transformer.vocabulary import EncodedSymbol
+from homr.transformer.vocabulary import PRINTED_TUPLETS, EncodedSymbol, merge_long_rests
 from homr.type_definitions import NDArray
+
+# Optional outputs, they come last so that the others keep their place. Older models lack them.
+PRINTED_OUTPUTS = ["out_printed_accidentals", "out_printed_tuplets"]
+
+
+def printed_output_names(transformer: ort.InferenceSession) -> list[str]:
+    available = {output.name for output in transformer.get_outputs()}
+    return PRINTED_OUTPUTS if available.issuperset(PRINTED_OUTPUTS) else []
+
+
+def add_printed_marks(symbol: EncodedSymbol, outputs: list[Any]) -> None:
+    """Sets what is printed next to the note from the optional outputs, if there are any."""
+    if not outputs:
+        return
+    accidentals, tuplets = (output.numpy()[0, -1] for output in outputs)
+    if symbol.rhythm.startswith("note"):
+        symbol.printed_accidental = bool(accidentals.argmax())
+    if symbol.rhythm.startswith(("note", "rest")):
+        symbol.printed_tuplet = PRINTED_TUPLETS[int(tuplets.argmax())]
 
 
 class ScoreDecoder:
@@ -47,6 +66,7 @@ class ScoreDecoder:
             "out_slurs",
             "attention",
         ]
+        self.printed_names = printed_output_names(transformer)
 
     def generate(
         self,
@@ -67,7 +87,8 @@ class ScoreDecoder:
         out_articulations = nonote_tokens
         out_slurs = nonote_tokens
         cache, kv_input_names, kv_output_names = self.init_cache()
-        output_names = self.output_names + kv_output_names
+        output_names = self.output_names + kv_output_names + self.printed_names
+        cache_end = 7 + len(kv_output_names)
         context = kwargs["context"]
         context_reduced = kwargs["context"][:, :1]
 
@@ -105,7 +126,7 @@ class ScoreDecoder:
 
             # Get outputs
             outputs = self.io_binding.get_outputs()
-            cache = outputs[7:]
+            cache = outputs[7:cache_end]
 
             # Greedy decoding: pick the highest logit directly for each output
             rhythmsp = outputs[0].numpy()
@@ -142,6 +163,7 @@ class ScoreDecoder:
                 position=position_token[0],
                 coordinates=attention,
             )
+            add_printed_marks(symbol, outputs[cache_end:])
             symbols.append(symbol)
 
             out_lift = np.concatenate((out_lift, lift_sample), axis=-1)
@@ -150,7 +172,7 @@ class ScoreDecoder:
             out_articulations = np.concatenate((out_articulations, articulation_sample), axis=-1)
             out_slurs = np.concatenate((out_slurs, slur_sample), axis=-1)
 
-        return symbols
+        return merge_long_rests(symbols)
 
     def init_cache(self, cache_len: int = 0) -> tuple[list[NDArray], list[str], list[str]]:
         cache = []

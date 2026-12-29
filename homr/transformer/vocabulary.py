@@ -44,6 +44,28 @@ DYNAMICS_MODIFIER = [
 ]
 
 
+# Curved jazz marks: into the note (scoop, plop) and away from it (doit, falloff)
+JAZZ_MARKS = ["scoop", "doit", "falloff", "plop"]
+JAZZ_MARK_COMPANIONS = [
+    ["accent"],
+    ["accentStrong"],
+    ["staccato"],
+    ["tenuto"],
+    ["fermata"],
+    ["accent", "fermata"],
+    ["accentStrong", "fermata"],
+]
+
+# Multi-measure rests of 2 to 10 measures have a token of their own. All others are read digit by
+# digit as they are printed: rest_28m is multirest_2 multirest_8.
+MULTIREST_DIGIT = "multirest_"
+# More digits than this can only be a decoder which got stuck
+MAX_MULTIREST_DIGITS = 3
+
+# Numbers printed on a tuplet, the index is the class of the model output
+PRINTED_TUPLETS = [0, 2, 3, 4, 5, 6, 7, 9]
+
+
 def build_dict(tokens: Iterable[str]) -> dict[str, int]:
     result = {}
     for i, t in enumerate(tokens):
@@ -102,6 +124,9 @@ def build_rhythm() -> dict[str, int]:
 
     # Dynamics
     rhythm.extend([f"dynamic_{d}" for d in DYNAMICS])
+
+    # New tokens go to the end: models trained before them keep their token ids
+    rhythm.extend([f"{MULTIREST_DIGIT}{d}" for d in range(10)])
 
     return build_dict(rhythm)
 
@@ -239,6 +264,12 @@ def build_articulation() -> dict[str, int]:
 
     articulation.extend(articulations_lieder)
     articulation.extend([f"dynamic_{d}" for d in DYNAMICS_MODIFIER])
+
+    # New tokens go to the end: models trained before them keep their token ids
+    articulation.extend(JAZZ_MARKS)
+    for others in JAZZ_MARK_COMPANIONS:
+        articulation.extend(["_".join(sorted([mark, *others])) for mark in JAZZ_MARKS])
+    articulation.extend(["doit_scoop", "falloff_scoop"])
 
     return build_dict(articulation)
 
@@ -381,6 +412,13 @@ class EncodedSymbol:
         # The homr.model.Staff the symbol was read from, and its octave line (homr.octave_lines)
         self.staff: object | None = None
         self.octave_line: str | None = None
+        # What is printed next to the note, None if unknown (not labelled, or an older model).
+        # The lift tells how a note sounds, this tells if an accidental is printed.
+        self.printed_accidental: bool | None = None
+        # The number printed on the tuplet which starts here, 0 for none
+        self.printed_tuplet: int | None = None
+        # Set by the MusicXML generator for notes under a printed 6
+        self.in_sextuplet = False
         self._duration: SymbolDuration | None = None
 
     def is_control_symbol(self) -> bool:
@@ -534,6 +572,45 @@ class EncodedSymbol:
         if not isinstance(other, EncodedSymbol):
             return NotImplemented
         return str(self) > str(other)
+
+
+def split_long_rests(symbols: list[EncodedSymbol]) -> list[EncodedSymbol]:
+    """Writes multi-measure rests without a token of their own as digits, for the decoder."""
+    result: list[EncodedSymbol] = []
+    for symbol in symbols:
+        match = re.fullmatch(r"rest_(\d+)m", symbol.rhythm)
+        if match and not 2 <= int(match[1]) <= 10:
+            result.extend(EncodedSymbol(MULTIREST_DIGIT + digit) for digit in match[1])
+        else:
+            result.append(symbol)
+    return result
+
+
+def merge_long_rests(symbols: list[EncodedSymbol]) -> list[EncodedSymbol]:
+    """The inverse of split_long_rests, for the output of the decoder."""
+    result: list[EncodedSymbol] = []
+    digits: list[EncodedSymbol] = []
+
+    def close_number() -> None:
+        if not digits:
+            return
+        number = "".join(d.rhythm.removeprefix(MULTIREST_DIGIT) for d in digits)
+        measures = int(number[:MAX_MULTIREST_DIGITS])
+        if measures > 0:
+            rest = EncodedSymbol(
+                f"rest_{measures}m", empty, empty, empty, empty, "upper", digits[0].coordinates
+            )
+            result.append(rest)
+        digits.clear()
+
+    for symbol in symbols:
+        if symbol.rhythm.startswith(MULTIREST_DIGIT):
+            digits.append(symbol)
+        else:
+            close_number()
+            result.append(symbol)
+    close_number()
+    return result
 
 
 def _remove_redudant_clefs_keys_and_time_signatures(

@@ -11,6 +11,7 @@ from homr.transformer.configs import Config
 from homr.transformer.vocabulary import EncodedSymbol
 from homr.type_definitions import NDArray
 from training.architecture.transformer.tromr_arch import TrOMR
+from training.transformer.carry_over import carry_over_weights
 from training.transformer.image_utils import (
     ndarray_to_tensor,
     pad_to_3_dims,
@@ -40,7 +41,8 @@ class Staff2Score:
         self.model = TrOMR(config)
         self.model.eval_mode()
         checkpoint_file_path = config.filepaths.checkpoint
-        self.model.load_state_dict(load_model_weights(checkpoint_file_path), strict=False)
+        state, _ = carry_over_weights(load_model_weights(checkpoint_file_path), self.model)
+        self.model.load_state_dict(state, strict=False)
         self.model.to(self.device)
 
         if not os.path.exists(config.filepaths.rhythmtokenizer):

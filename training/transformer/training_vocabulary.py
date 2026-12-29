@@ -1,4 +1,5 @@
 import json
+import os
 import re
 from collections import defaultdict
 
@@ -6,6 +7,7 @@ import torch
 
 from homr.transformer.configs import default_config
 from homr.transformer.vocabulary import (
+    PRINTED_TUPLETS,
     EncodedSymbol,
     Vocabulary,
     empty,
@@ -14,9 +16,13 @@ from homr.transformer.vocabulary import (
     is_upper_or_has_no_position,
     nonote,
     sort_token_chords,
+    split_long_rests,
 )
 
 vocab = Vocabulary()
+
+# Label of printed marks which aren't known, the loss ignores it
+UNKNOWN = -100
 
 NOTE_TO_DIATONIC = {
     "C": 0,
@@ -58,7 +64,7 @@ def check_token_line(line: EncodedSymbol) -> None:
 
 
 def check_token_lines(lines: list[EncodedSymbol]) -> None:
-    for line in lines:
+    for line in split_long_rests(lines):
         check_token_line(line)
 
 
@@ -69,7 +75,8 @@ def _symbol_to_sortable(symbol: EncodedSymbol) -> int:
             vocab.pitch[symbol.pitch] * len(vocab.rhythm) + vocab.rhythm[symbol.rhythm] + position
         )
     if "rest" in symbol.rhythm:
-        return 100000 + vocab.rhythm[symbol.rhythm] + position
+        # Long multi-measure rests aren't a token of their own, see split_long_rests
+        return 100000 + vocab.rhythm.get(symbol.rhythm, len(vocab.rhythm)) + position
     return 1000000 + position
 
 
@@ -258,7 +265,38 @@ def read_token_lines(lines: list[str]) -> list[EncodedSymbol]:
 def read_tokens(filepath: str) -> list[EncodedSymbol]:
     with open(filepath, encoding="utf-8") as f:
         lines = f.readlines()
-        return read_token_lines(lines)
+    symbols = read_token_lines(lines)
+    marks_path = filepath.removesuffix(".tokens") + ".marks.json"
+    if os.path.exists(marks_path):
+        with open(marks_path, encoding="utf-8") as f:
+            _add_printed_marks(lines, symbols, json.load(f))
+    return symbols
+
+
+def _add_printed_marks(lines: list[str], symbols: list[EncodedSymbol], marks: dict) -> None:
+    """
+    Adds what is printed next to the notes. Only generated pages come with this file,
+    for all others it stays unknown and isn't trained.
+    """
+    accidentals = set(marks["printed_accidentals"])
+    tuplets = dict(marks["tuplets"])
+    index = 0
+    for line_no, line in enumerate(lines):
+        entries = read_token_lines([line])
+        members = [
+            s
+            for s in symbols[index : index + len(entries)]
+            if s.rhythm.startswith(("note", "rest"))
+        ]
+        index += len(entries)
+        for member_no, symbol in enumerate(members):
+            symbol.printed_tuplet = tuplets.get(line_no, 0) if member_no == 0 else 0
+            if len(members) > 1 and line_no in accidentals:
+                continue  # the file doesn't tell which note of the chord it is
+            if symbol.rhythm.startswith("note"):
+                symbol.printed_accidental = line_no in accidentals
+    if index != len(symbols):
+        raise ValueError("Printed marks don't match the tokens")
 
 
 class DecoderBranches:
@@ -271,7 +309,11 @@ class DecoderBranches:
         positions: torch.Tensor,
         slurs: torch.Tensor,
         mask: torch.Tensor,
+        printed_accidentals: torch.Tensor,
+        printed_tuplets: torch.Tensor,
     ) -> None:
+        self.printed_accidentals = printed_accidentals
+        self.printed_tuplets = printed_tuplets
         self.rhythms = rhythms
         self.pitchs = pitchs
         self.lifts = lifts
@@ -292,7 +334,9 @@ def to_decoder_branches(symbols: list[EncodedSymbol]) -> DecoderBranches:
     slurs = [nonote_token]
     position = [nonote_token]
     mask = [True]
-    for symbol in symbols:
+    printed_accidentals = [UNKNOWN]
+    printed_tuplets = [UNKNOWN]
+    for symbol in split_long_rests(symbols):
         rhythms.append(vocab.rhythm[symbol.rhythm])
         pitchs.append(vocab.pitch[symbol.pitch])
         lifts.append(vocab.lift[symbol.lift])
@@ -300,6 +344,12 @@ def to_decoder_branches(symbols: list[EncodedSymbol]) -> DecoderBranches:
         position.append(vocab.position[symbol.position])
         slurs.append(vocab.slur[symbol.slur])
         mask.append(True)
+        accidental = symbol.printed_accidental
+        printed_accidentals.append(UNKNOWN if accidental is None else int(accidental))
+        tuplet = symbol.printed_tuplet
+        printed_tuplets.append(
+            PRINTED_TUPLETS.index(tuplet) if tuplet in PRINTED_TUPLETS else UNKNOWN
+        )
 
     rhythms.append(end_of_seq)
     pitchs.append(nonote_token)
@@ -308,6 +358,10 @@ def to_decoder_branches(symbols: list[EncodedSymbol]) -> DecoderBranches:
     position.append(nonote_token)
     slurs.append(nonote_token)
     mask.append(True)
+
+    padding = max(len(rhythms), default_config.max_seq_len) - len(printed_accidentals)
+    printed_accidentals.extend([UNKNOWN] * padding)
+    printed_tuplets.extend([UNKNOWN] * padding)
 
     while len(rhythms) < default_config.max_seq_len:
         rhythms.append(default_config.pad_token)
@@ -326,6 +380,8 @@ def to_decoder_branches(symbols: list[EncodedSymbol]) -> DecoderBranches:
         positions=torch.tensor(position),
         slurs=torch.tensor(slurs),
         mask=torch.tensor(mask),
+        printed_accidentals=torch.tensor(printed_accidentals),
+        printed_tuplets=torch.tensor(printed_tuplets),
     )
 
 

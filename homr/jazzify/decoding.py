@@ -54,7 +54,6 @@ GATED_ARTICULATIONS = frozenset(
         "turn",
         "breathMark",
         "caesura",
-        "doit",
         "arpeggiate",
         "tremolo",
     }
@@ -108,6 +107,8 @@ class DecodeOptions:
 
 def symbol_quarters(rhythm: str) -> Fraction | None:
     """Duration of a note/rest token in quarter notes; ``None`` when not measurable."""
+    if rhythm.startswith("multirest_"):
+        return None
     if not rhythm.startswith(("note_", "rest_")):
         return Fraction(0)
     kern = rhythm.split("_", 1)[1]
@@ -147,7 +148,7 @@ class BarState:
         if rhythm == "chord":
             self.after_chord = True
             return None
-        if rhythm.startswith(("note_", "rest_")):
+        if rhythm.startswith(("note_", "rest_", "multirest_")):
             if self.after_chord:
                 self.after_chord = False
                 return None
@@ -248,7 +249,8 @@ class Vocab:
 
 
 def _best(logp: Any, ids: list[int]) -> tuple[int, float]:
-    best = max(ids, key=lambda i: logp[i])
+    # Models from before a token was added have no output for it
+    best = max((i for i in ids if i < len(logp)), key=lambda i: logp[i])
     return best, float(logp[best])
 
 
@@ -594,7 +596,8 @@ def _make_generate(options: DecodeOptions, page: _PageState, evidence: dict):
     import numpy as np
 
     def generate(self, start_tokens, nonote_tokens, **kwargs):
-        from homr.transformer.vocabulary import EncodedSymbol
+        from homr.transformer.decoder_inference import add_printed_marks
+        from homr.transformer.vocabulary import EncodedSymbol, merge_long_rests
 
         vocab = getattr(self, "_mv_vocab", None)
         if vocab is None:
@@ -615,7 +618,8 @@ def _make_generate(options: DecodeOptions, page: _PageState, evidence: dict):
         # through io_binding, so the cache never travels to host memory between steps. Only
         # the small per-step outputs (logits, attention) are copied back.
         empty_cache, kv_in, kv_out = self.init_cache()
-        output_names = self.output_names + kv_out
+        output_names = self.output_names + kv_out + self.printed_names
+        cache_end = 7 + len(kv_out)
         start = int(np.asarray(start_tokens).reshape(-1)[0])
         nonote = int(np.asarray(nonote_tokens).reshape(-1)[0])
         prefix_ids = [vocab.rhythm[t] for t in page.prefix or [] if t in vocab.rhythm]
@@ -666,7 +670,7 @@ def _make_generate(options: DecodeOptions, page: _PageState, evidence: dict):
                     binding.bind_output(name, self.device, self.device_id)
                 self.net.run_with_iobinding(iobinding=binding)
                 outputs = binding.get_outputs()
-                cache = outputs[7:]
+                cache = outputs[7:cache_end]
                 logits = [outputs[i].numpy() for i in range(6)]
                 heads = {
                     "rhythm": log_softmax(logits[0][0, -1].astype(np.float64)),
@@ -785,6 +789,7 @@ def _make_generate(options: DecodeOptions, page: _PageState, evidence: dict):
                             position=position,
                             coordinates=attention,
                         )
+                        add_printed_marks(symbol, outputs[cache_end:])
                     else:
                         symbol = EncodedSymbol(
                             emitted,
@@ -842,7 +847,7 @@ def _make_generate(options: DecodeOptions, page: _PageState, evidence: dict):
         }
         if any(s.rhythm.startswith("timeSignature") for s in best.symbols):
             page.meter_seen = True
-        return best.symbols
+        return merge_long_rests(best.symbols)
 
     return generate
 
