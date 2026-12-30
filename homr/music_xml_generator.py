@@ -141,8 +141,30 @@ def build_part(
         part.append(measure)
     convert_ties(part)
     add_stems(part)
+    add_grace_slashes(part)
     _remove_position_attributes(part)
     return part
+
+
+def add_grace_slashes(part: ET.Element) -> None:
+    """
+    Writes the stroke of grace notes. The model doesn't tell if there is one: lead sheets print it
+    on single grace notes, and runs of grace notes are beamed without it.
+    """
+    for measure in part.findall("measure"):
+        run: list[list[ET.Element]] = []  # one entry per grace note or grace chord
+        for element in [*measure, None]:
+            grace = None if element is None else element.find("grace")
+            if element is not None and grace is not None:
+                if element.find("chord") is not None and run:
+                    run[-1].append(grace)
+                else:
+                    run.append([grace])
+                continue
+            if len(run) == 1:
+                for single in run[0]:
+                    single.set("slash", "yes")
+            run = []
 
 
 def build_measures(

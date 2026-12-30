@@ -583,6 +583,21 @@ barline . . . . ."""
         self.assertEqual(by_pitch["F5"], 2.0)
         self.assertEqual(by_pitch["G2"], 2.0)
 
+    def test_only_single_grace_notes_are_slashed(self) -> None:
+        tokens = read_token_lines("""clef_G2 _ _ _ _ upper
+timeSignature/4 . . . . .
+note_8G D5 _ _ _ upper
+note_4 E5 _ _ _ upper
+note_16G F5 _ _ _ upper
+note_16G G5 _ _ _ upper
+note_4 A5 _ _ _ upper
+note_8G B4 _ _ _ upper&note_8G D5 _ _ _ upper
+note_2 C5 _ _ _ upper
+barline . . . . .""".splitlines())
+        root = generate_xml(XmlGeneratorArguments(), [tokens], "")
+        slashes = [grace.get("slash") for grace in root.iter("grace")]
+        self.assertEqual(slashes, ["yes", None, None, "yes", "yes"])
+
     def test_grace_note_without_pitch_is_skipped(self) -> None:
         tokens = read_token_lines("""clef_G2 _ _ _ _ upper
 timeSignature/4 . . . . .
