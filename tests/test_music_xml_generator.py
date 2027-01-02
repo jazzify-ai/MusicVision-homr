@@ -885,6 +885,55 @@ barline . . . . ."""
         self.assertIsNotNone(repeat)
         self.assertEqual(repeat.get("direction"), "backward")  # type: ignore[union-attr]
 
+    def _repeats(self, body: str) -> list[tuple[str | None, int, list[tuple[str, str]]]]:
+        """(number, count of notes, [(location, direction)]) for every measure"""
+        header = "clef_G2 _ _ _ _ upper\nkeySignature_0 . . . . .\ntimeSignature/4 . . . . ."
+        symbols = {"n": "note_1 C5 _ _ _ upper"}
+        lines = [symbols.get(s, f"{s} . . . . .") for s in body.split()]
+        tokens = read_token_lines([*header.splitlines(), *lines])
+        xml = generate_xml(XmlGeneratorArguments(), [tokens], "")
+        return [
+            (
+                measure.get("number"),
+                len(_notes(measure)),
+                [
+                    (barline.get("location", ""), repeat.get("direction", ""))
+                    for barline in measure.findall("barline")
+                    for repeat in barline.findall("repeat")
+                ],
+            )
+            for measure in xml.findall("part/measure")
+        ]
+
+    def test_repeat_start_is_on_the_left_and_adds_no_measure(self) -> None:
+        start, end = ("left", "forward"), ("right", "backward")
+        for body, expected in {
+            "repeatStart n repeatEnd": [[start, end]],
+            "n repeatStart n repeatEnd": [[], [start, end]],
+            "n barline repeatStart n repeatEnd": [[], [start, end]],
+            "repeatStart n repeatEnd repeatStart n repeatEnd": [[start, end], [start, end]],
+            "repeatStart n repeatEndStart n repeatEnd": [[start, end], [start, end]],
+            "n repeatEnd n barline": [[end], []],
+        }.items():
+            self.assertEqual(
+                self._repeats(body),
+                [(str(i + 1), 1, repeats) for i, repeats in enumerate(expected)],
+                body,
+            )
+
+    def test_repeat_end_in_a_chord_is_kept_before_a_repeat_start(self) -> None:
+        tokens = read_token_lines(
+            [
+                "note_1 C5 _ _ _ upper&repeatEnd . . . . .",
+                "repeatStart . . . . .",
+                "note_1 D5 _ _ _ upper",
+                "barline . . . . .",
+            ]
+        )
+        xml = generate_xml(XmlGeneratorArguments(), [tokens], "")
+        self.assertEqual([r.get("direction") for r in xml.iter("repeat")], ["backward", "forward"])
+        self.assertEqual(len(xml.findall("part/measure")), 2)
+
     def test_clef_joined_to_the_middle_of_a_triplet(self) -> None:
         """Splitting the chord must not break the triplet around it."""
         clef_in_triplet = """clef_G2 _ _ _ _ upper&clef_F4 _ _ _ _ lower

@@ -27,6 +27,8 @@ Box = tuple[float, float, float, float]
 OCTAVE_LINE_ATTRIBUTE = "homr-octave-line"
 # A line this much closer to the staff above it than to the one below it is an 8vb line.
 CLEARLY_BELOW = 0.45
+# The second one is for pages where 8vb lines are common: closer to the staff above is enough.
+BELOW_RATIOS = (CLEARLY_BELOW, 1)
 
 
 @dataclass(frozen=True)
@@ -114,9 +116,21 @@ def _nearest_staff(
     return staff, -1 if is_below else 1, ratio
 
 
+@dataclass(frozen=True)
+class _DashedLine:
+    """A line on the page, not assigned to a staff yet."""
+
+    start: float  # of the "8" if there is one, otherwise of the dashes
+    x1: float
+    x2: float
+    y: float
+    dashes: int
+    has_eight: bool
+
+
 def _dashed_lines(
-    gray: NDArray, staffs: list[Box], space: float, contrast: int, below_ratio: float
-) -> list[OctaveLine]:
+    gray: NDArray, staffs: list[Box], space: float, contrast: int
+) -> list[_DashedLine]:
     block = max(15, int(space * 4) | 1)
     ink = cv2.adaptiveThreshold(
         gray, 255, cv2.ADAPTIVE_THRESH_MEAN_C, cv2.THRESH_BINARY_INV, block, contrast
@@ -137,13 +151,15 @@ def _dashed_lines(
         )
     ids = ids[~inside]
     ids = ids[np.argsort(x[ids])]
+    starts = x[ids]
     used: set[int] = set()
     runs: list[list[int]] = []
     for first in ids.tolist():
         if first in used:
             continue
         run = [first]
-        for j in ids[np.searchsorted(x[ids], x[first], side="right") :].tolist():
+        for k in range(int(np.searchsorted(starts, x[first], side="right")), len(ids)):
+            j = int(ids[k])
             last = run[-1]
             gap = x[j] - (x[last] + w[last])
             if gap > 1.8 * space:
@@ -196,10 +212,8 @@ def _dashed_lines(
         around = gray[max(0, int(ry - space)) : int(ry + space) + 1, int(rx1) : int(rx2) + 1]
         if np.median(around) < paper - 0.25 * (paper - black):  # a photo, not paper
             continue
-        placed = _nearest_staff(rx1, rx2, ry, staffs, space, below_ratio)
-        if placed is None:
+        if all(_nearest_staff(rx1, rx2, ry, staffs, space, r) is None for r in BELOW_RATIOS):
             continue
-        staff, shift, distance_ratio = placed
         near = np.flatnonzero(
             (x + w <= rx1 + 0.5 * space)
             & (x + w >= rx1 - 5.5 * space)
@@ -245,22 +259,30 @@ def _dashed_lines(
             <= 2
         ]
         start = min((x[i] for i in eights), default=rx1)
-        found.append(
-            OctaveLine(
-                staff, float(start), float(rx2), ry, shift, len(run), bool(eights), distance_ratio
-            )
-        )
+        found.append(_DashedLine(float(start), float(rx1), float(rx2), ry, len(run), bool(eights)))
     return found
 
 
 def _longest_readings(
-    gray: NDArray, staffs: list[Box], space: float, below_ratio: float
+    readings: list[list[_DashedLine]], staffs: list[Box], space: float, below_ratio: float
 ) -> list[OctaveLine]:
-    # Faint dashes need a low threshold, thick dots close together a high one:
-    # keep the longest reading.
     found: list[OctaveLine] = []
-    for contrast in (14, 7, 30):
-        for line in _dashed_lines(gray, staffs, space, contrast, below_ratio):
+    for lines in readings:
+        for dashed in lines:
+            placed = _nearest_staff(dashed.x1, dashed.x2, dashed.y, staffs, space, below_ratio)
+            if placed is None:
+                continue
+            staff, shift, distance_ratio = placed
+            line = OctaveLine(
+                staff,
+                dashed.start,
+                dashed.x2,
+                dashed.y,
+                shift,
+                dashed.dashes,
+                dashed.has_eight,
+                distance_ratio,
+            )
             same = [
                 f
                 for f in found
@@ -280,11 +302,15 @@ def find_octave_lines(gray: NDArray, staffs: list[Box]) -> list[OctaveLine]:
     if not staffs:
         return []
     space = float(np.median([(s[3] - s[1]) / 4 for s in staffs]))
-    found = _longest_readings(gray, staffs, space, CLEARLY_BELOW)
+    # Faint dashes need a low threshold, thick dots close together a high one:
+    # keep the longest reading.
+    readings = [_dashed_lines(gray, staffs, space, contrast) for contrast in (14, 7, 30)]
+    clearly_below, any_below = BELOW_RATIOS
+    found = _longest_readings(readings, staffs, space, clearly_below)
     # On crowded pages 8vb lines sit almost halfway between two staffs: follow the clear lines.
     clear = [f.shift for f in found if f.has_eight and not CLEARLY_BELOW <= f.below_to_above < 1]
     if clear.count(-1) > clear.count(1):
-        found = _longest_readings(gray, staffs, space, 1)
+        found = _longest_readings(readings, staffs, space, any_below)
 
     # Without an "8", only a line carried over from the end of the previous staff counts.
     accepted = [f for f in found if f.has_eight]
@@ -352,6 +378,11 @@ def _line_at(
     return None
 
 
+def get_octave_shift(line: str) -> int:
+    """The shift in a value of EncodedSymbol.octave_line, which is "number:shift"."""
+    return int(line.split(":")[1])
+
+
 def apply_octave_lines(root: ET.Element) -> int:
     """
     Write the marked lines as <octave-shift> and move their notes to the sounding octave, in place.
@@ -372,7 +403,7 @@ def apply_octave_lines(root: ET.Element) -> int:
             pitched = [i for i, (_, note) in enumerate(run) if note.find("pitch") is not None]
             if not pitched:
                 continue
-            shift = int(line.split(":")[1])
+            shift = get_octave_shift(line)
             for _, note in run:
                 octave = note.find("pitch/octave")
                 if octave is not None:

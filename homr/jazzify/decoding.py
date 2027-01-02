@@ -817,6 +817,7 @@ def _make_generate(options: DecodeOptions, page: _PageState, evidence: dict):
             beams = expanded[:beam_width]
         ranked = sorted(beams, key=lambda h: h.score, reverse=True)
         best = ranked[0]
+        self.reached_end = best.done
         page.staffs[-1]["decode"] = {
             # The final beam, best first: the readings the decoder kept for this staff.
             # score = model log-probability minus the bar/meter penalties (what ranks them).
@@ -1033,6 +1034,8 @@ def decoding_experiment(hm, options: DecodeOptions, carry: dict | None = None) -
         # continuation pages that forced alto and bass clefs onto treble music.)
         if options.carry_clef_key and has_anchor:
             if clef and key and clef in options.trusted_clefs:
+                if page.carried != [clef, key]:
+                    page.strip = None  # it shows another clef or key
                 page.carried = [clef, key]
                 if options.paste_clef_key and page.last_canvas is not None:
                     end = strip_end(result)
@@ -1040,7 +1043,7 @@ def decoding_experiment(hm, options: DecodeOptions, carry: dict | None = None) -
                     if strip is not None:
                         page.strip = strip
                     record["strip_saved"] = strip is not None
-                if carry is not None:
+                if carry is not None and page.pass_name == "final":
                     carry["clef_key"] = list(page.carried)
                     carry["clef_key_strip"] = page.strip
         page.prefix = None
@@ -1072,8 +1075,9 @@ def decoding_experiment(hm, options: DecodeOptions, carry: dict | None = None) -
         needs_reference = options.beam_width > 1 and options.bar_penalty > 0
         if needs_reference:
             page.pass_name = "reference"
-            carried = page.carried
-            voices = parse_staffs(debug, staffs, *args, **kwargs)
+            carried, strip = page.carried, page.strip
+            # The final pass reads the same staffs again and reports what is missing.
+            voices = parse_staffs(debug, staffs, *args, **{**kwargs, "warnings": None})
             bars = [
                 bar
                 for voice in voices
@@ -1088,7 +1092,7 @@ def decoding_experiment(hm, options: DecodeOptions, carry: dict | None = None) -
                 ),
             }
             page.staffs = []
-            page.carried = carried
+            page.carried, page.strip = carried, strip
             page.meter_seen = False
         page.pass_name = "final"
         voices = parse_staffs(debug, staffs, *args, **kwargs)

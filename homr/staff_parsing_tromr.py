@@ -11,6 +11,11 @@ def parse_staff_tromr(staff: Staff, staff_image: NDArray, config: Config) -> lis
     return predict_best(staff_image, staff=staff, config=config)
 
 
+def reached_end_of_staff() -> bool:
+    """False if the last staff was cut off at the maximum length of the decoder."""
+    return inference is None or inference.decoder.reached_end
+
+
 def predict_best(org_image: NDArray, staff: Staff, config: Config) -> list[EncodedSymbol]:
     global inference  # noqa: PLW0603
     if inference is None:

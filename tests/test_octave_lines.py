@@ -1,9 +1,11 @@
 import unittest
 import xml.etree.ElementTree as ET
+from unittest import mock
 
 import cv2
 import numpy as np
 
+from homr import octave_lines
 from homr.accidentals import add_display_accidentals
 from homr.model import Staff, StaffPoint
 from homr.music_xml_generator import XmlGeneratorArguments, generate_xml
@@ -109,3 +111,37 @@ class TestOctaveLines(unittest.TestCase):
         ]
         self.assertEqual(order, ["note", "down", "note", "note", "stop", "note"])
         self.assertNotIn(b"homr-", ET.tostring(root))
+
+    def test_ties_join_notes_which_sound_the_same(self) -> None:
+        def slurred(pitch: str, slur: str, line: str | None) -> EncodedSymbol:
+            symbol = EncodedSymbol("note_2", pitch, "_", "_", slur, "upper")
+            symbol.octave_line = line
+            return symbol
+
+        for before, after, is_tie in (
+            (("C5", "0:1"), ("C5", "0:1"), True),
+            (("C5", None), ("C5", "0:1"), False),
+            (("C5", "0:1"), ("C5", None), False),
+            (("C5", "0:-1"), ("C5", None), False),
+            (("C6", None), ("C5", "0:1"), True),
+            (("C4", "0:-1"), ("C3", None), True),
+        ):
+            notes = [slurred(before[0], "slurStart", before[1])]
+            notes.append(slurred(after[0], "slurStop", after[1]))
+            root = generate_xml(XmlGeneratorArguments(), [[*notes, EncodedSymbol("barline")]], "")
+            add_display_accidentals(root)
+            apply_octave_lines(root)
+            tied = [
+                n.findtext("pitch/octave") for n in root.iter("note") if n.find("tie") is not None
+            ]
+            self.assertEqual(len(tied), 2 if is_tie else 0, (before, after))
+            self.assertLessEqual(len(set(tied)), 1)
+
+    def test_page_is_searched_once_per_contrast(self) -> None:
+        # Most lines are 8vb, so the lines are assigned to the staffs a second time
+        with mock.patch.object(
+            octave_lines, "_dashed_lines", side_effect=octave_lines._dashed_lines
+        ) as search:
+            (line,) = find_octave_lines(_page("8", 300), [STAFF])
+        self.assertEqual(line.shift, -1)
+        self.assertEqual(search.call_count, 3)
