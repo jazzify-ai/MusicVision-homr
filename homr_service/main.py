@@ -9,7 +9,7 @@ import zipfile
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import onnxruntime as ort
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
@@ -54,6 +54,8 @@ class ArtifactManifest(BaseModel):
     artifacts: dict[str, str | None]
     timings_ms: dict[str, int]
     source_url: str
+    # What is missing in the result, e.g. {"code": "STAFF_CUT_OFF", "system": 2, "part": 0, ...}
+    warnings: list[dict[str, Any]] = []
 
 
 def preload_models() -> None:
@@ -117,7 +119,7 @@ def _process_uploaded_homr_request(
             output_dir = work_dir / "output"
             output_dir.mkdir()
             _write_upload_to_path(file, input_path)
-            _run_homr(input_path=input_path, output_dir=output_dir, geometry_only=geometry_only)
+            warnings = _run_homr(input_path=input_path, output_dir=output_dir, geometry_only=geometry_only)
 
             artifacts = _artifact_paths(output_dir, geometry_only=geometry_only)
             _validate_artifacts(artifacts, geometry_only=geometry_only)
@@ -132,6 +134,7 @@ def _process_uploaded_homr_request(
                 },
                 timings_ms={"total": total_ms},
                 source_url=_source_url(),
+                warnings=warnings or [],
             )
             zip_bytes = _build_artifact_zip(
                 output_dir=output_dir,
@@ -164,7 +167,7 @@ def _process_uploaded_homr_request(
     )
 
 
-def _run_homr(*, input_path: Path, output_dir: Path, geometry_only: bool) -> None:
+def _run_homr(*, input_path: Path, output_dir: Path, geometry_only: bool) -> list[dict[str, Any]]:
     geometry_json_path = output_dir / "geometry.json"
     processed_image_path = output_dir / "homr_processed.png"
     decoding_json_path = output_dir / DECODING_JSON
@@ -180,6 +183,7 @@ def _run_homr(*, input_path: Path, output_dir: Path, geometry_only: bool) -> Non
         title_detection=True,
     )
     xml_generator_args = XmlGeneratorArguments(False, None, None)
+    warnings: list[dict[str, Any]] = []
     process_image(
         str(input_path),
         config,
@@ -188,12 +192,14 @@ def _run_homr(*, input_path: Path, output_dir: Path, geometry_only: bool) -> Non
         processed_image_path=str(processed_image_path),
         geometry_only=geometry_only,
         decoding_json_path=None if geometry_only else str(decoding_json_path),
+        warnings=warnings,
     )
     if not geometry_only:
         generated_musicxml_path = input_path.with_suffix(".musicxml")
         musicxml_path = output_dir / "score.musicxml"
         if generated_musicxml_path.exists():
             shutil.move(str(generated_musicxml_path), musicxml_path)
+    return warnings
 
 
 def _write_upload_to_path(file: UploadFile, input_path: Path) -> None:

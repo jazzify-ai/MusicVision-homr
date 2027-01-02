@@ -26,6 +26,8 @@ class ScoreDecoder:
         self.io_binding = self.net.io_binding()
         self.max_seq_len = config.max_seq_len
         self.eos_token = config.eos_token
+        # False if the last call of generate stopped at max_seq_len
+        self.reached_end = True
 
         self.inv_rhythm_vocab = {v: k for k, v in config.rhythm_vocab.items()}
         self.inv_pitch_vocab = {v: k for k, v in config.pitch_vocab.items()}
@@ -72,6 +74,7 @@ class ScoreDecoder:
         context_reduced = kwargs["context"][:, :1]
 
         symbols: list[EncodedSymbol] = []
+        self.reached_end = False
 
         for step in range(self.max_seq_len):
             x_lift = out_lift[:, -1:]  # for all: shape=(1,1)
@@ -131,6 +134,7 @@ class ScoreDecoder:
             position_token = detokenize(position_sample, self.inv_position_vocab)
 
             if rhythm_sample[0][0] == self.eos_token:
+                self.reached_end = True
                 break
 
             symbol = EncodedSymbol(

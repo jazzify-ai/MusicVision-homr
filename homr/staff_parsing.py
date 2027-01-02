@@ -1,5 +1,6 @@
 import itertools
 import math
+from typing import Any
 
 import cv2
 import numpy as np
@@ -11,7 +12,7 @@ from homr.model import MultiStaff, Staff
 from homr.point_mapping import PointMapping, chain, identity, undo_crop, undo_resize
 from homr.simple_logging import eprint
 from homr.staff_dewarping import StaffDewarping, dewarp_staff_image
-from homr.staff_parsing_tromr import parse_staff_tromr
+from homr.staff_parsing_tromr import parse_staff_tromr, reached_end_of_staff
 from homr.staff_regions import StaffRegions
 from homr.system_repair import _layout
 from homr.transformer.configs import Config, default_config
@@ -332,6 +333,7 @@ def parse_staffs(
     config: Config,
     selected_staff: int = -1,
     page_to_input_image: PointMapping = identity,
+    warnings: list[dict[str, Any]] | None = None,
 ) -> list[list[EncodedSymbol]]:
     """
     Dewarps each staff and then runs it through an algorithm which extracts
@@ -339,7 +341,10 @@ def parse_staffs(
 
     page_to_input_image maps the coordinates of image back to the image the user provided,
     it's used to fill EncodedSymbol.image_coordinates.
+
+    warnings receives the staffs which were read only in part or not at all.
     """
+    warnings = warnings if warnings is not None else []
     parts = [tuple(range(len(row.staffs))) for row in staffs]
     if len({len(staff.staffs) for staff in staffs}) > 1:
         # The voices are read across systems, a system with fewer staffs hides some
@@ -370,19 +375,25 @@ def parse_staffs(
             result_staff = parse_staff_image(
                 debug, i, staff, image, regions, config, page_to_input_image
             )
+            place = {"staff_index": i, "system": staff_index, "part": voice}
             i += 1
+            if not reached_end_of_staff():
+                eprint("The end of the staff wasn't reached", i - 1)
+                warnings.append({"code": "STAFF_CUT_OFF", **place})
             if len(result_staff) == 0:
                 eprint("Skipping empty staff", i - 1)
+                warnings.append({"code": "STAFF_NOT_READ", **place})
                 continue
-            results[(staff_index, voice)] = result_staff
+            results[staff_index, voice] = result_staff
 
     voices = []
     for voice in range(number_of_voices):
         result_for_voice = []
         for staff_index, slots in enumerate(parts):
             symbols = results.get((staff_index, voice))
-            shown = [results[(staff_index, v)] for v in slots if (staff_index, v) in results]
-            if voice not in slots and len(shown) > 0:
+            shown = [results[staff_index, v] for v in slots if (staff_index, v) in results]
+            # A staff which is hidden or wasn't read must not shift the measures after it
+            if symbols is None and len(shown) > 0:
                 symbols = _measure_rests_like(shown[0], layout[voice])
             if symbols is None:
                 continue

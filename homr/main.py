@@ -2,10 +2,12 @@ import argparse
 import glob
 import os
 import sys
+import threading
 import xml.etree.ElementTree as ET
 from concurrent.futures import Future
 from dataclasses import dataclass
 from enum import Enum
+from typing import Any
 
 import cv2
 import numpy as np
@@ -212,6 +214,10 @@ class DetectionArtifacts:
     to_input_image: PointMapping
 
 
+# The Jazzify hooks replace module attributes, so a process works on one page at a time.
+_page_lock = threading.Lock()
+
+
 def process_image(
     image_path: str,
     config: ProcessingConfig,
@@ -221,14 +227,20 @@ def process_image(
     geometry_only: bool = False,
     carry: dict | None = None,
     decoding_json_path: str | None = None,
+    warnings: list[dict[str, Any]] | None = None,
 ) -> str | None:
     """Process one page. ``carry`` shares the clef/key context between pages of one document.
+
+    ``warnings`` receives an entry with a ``code`` for everything that is missing in the result.
 
     ``decoding_json_path`` receives the Jazzify decoding record: per staff its position on the
     page and the final beam candidates with their scores (for training on corrected results).
     """
     # Jazzify: lead-sheet decoding changes, see homr/jazzify/__init__.py.
-    with jazzify.jazzify_processing(sys.modules[__name__], carry) as evidence:
+    with (
+        _page_lock,
+        jazzify.jazzify_processing(sys.modules[__name__], carry) as evidence,
+    ):
         result = _process_image(
             image_path,
             config,
@@ -236,6 +248,7 @@ def process_image(
             geometry_json_path=geometry_json_path,
             processed_image_path=processed_image_path,
             geometry_only=geometry_only,
+            warnings=warnings if warnings is not None else [],
         )
     if decoding_json_path is not None and evidence and not geometry_only:
         jazzify.write_decoding_record(evidence, decoding_json_path)
@@ -249,6 +262,8 @@ def _process_image(
     geometry_json_path: str | None = None,
     processed_image_path: str | None = None,
     geometry_only: bool = False,
+    *,
+    warnings: list[dict[str, Any]],
 ) -> str | None:
     eprint("Processing " + image_path)
     xml_file = replace_extension(image_path, ".musicxml")
@@ -315,12 +330,15 @@ def _process_image(
             selected_staff=config.selected_staff,
             config=transformer_config,
             page_to_input_image=to_input_image,
+            warnings=warnings,
         )
+        if not any(result_staffs):
+            raise NoMusicFoundError("No symbols found on any staff")
 
         if jazzify.enabled():
             _mark_octave_lines(image_path, multi_staffs, result_staffs, to_input_image)
 
-        title = title_future.result(60) if title_future is not None else ""
+        title = _wait_for_title(title_future, warnings)
         eprint("Found title:", title)
 
         eprint("Writing XML", result_staffs)
@@ -355,6 +373,19 @@ def _process_image(
         if debug_cleanup is not None:
             debug_cleanup.clean_debug_files_from_previous_runs()
     return xml_file
+
+
+def _wait_for_title(title_future: Future[str] | None, warnings: list[dict[str, Any]]) -> str:
+    """The title is optional: without it the page is still worth returning."""
+    if title_future is None:
+        return ""
+    try:
+        return title_future.result(60)
+    except Exception as ex:
+        title_future.cancel()
+        eprint("Title detection failed:", repr(ex))
+        warnings.append({"code": "TITLE_NOT_READ"})
+        return ""
 
 
 def detect_staffs_in_image(

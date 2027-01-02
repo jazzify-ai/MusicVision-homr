@@ -10,7 +10,7 @@ from fractions import Fraction
 import numpy as np
 
 from homr import constants
-from homr.octave_lines import OCTAVE_LINE_ATTRIBUTE
+from homr.octave_lines import OCTAVE_LINE_ATTRIBUTE, get_octave_shift
 from homr.simple_logging import eprint
 from homr.transformer.vocabulary import (
     EncodedSymbol,
@@ -248,11 +248,13 @@ def build_measures(
             measure_number += 1
             current_measure = ET.Element("measure", number=str(measure_number))
         elif rhythm == "repeatStart":
-            close_current_measure()
-            measure_number += 1
-            current_measure = ET.Element("measure", number=str(measure_number))
+            # At the start of the piece or right after a barline the measure is already a new one
+            if current_measure.find("note") is not None:
+                close_current_measure()
+                measure_number += 1
+                current_measure = ET.Element("measure", number=str(measure_number))
 
-            barline = build_or_get_barline(current_measure, "right")
+            barline = build_or_get_barline(current_measure, "left")
             build_repeat(symbol, barline)
         elif rhythm == "repeatEnd":
             barline = build_or_get_barline(current_measure, "right")
@@ -268,7 +270,7 @@ def build_measures(
             close_current_measure()
             measure_number += 1
             current_measure = ET.Element("measure", number=str(measure_number))
-            barline = build_or_get_barline(current_measure, "right")
+            barline = build_or_get_barline(current_measure, "left")
             build_repeat(EncodedSymbol("repeatStart"), barline)
         elif rhythm.startswith("voltaStart"):
             volta_number = state.start_volta(measure_number)
@@ -577,11 +579,16 @@ def add_stems(part: ET.Element) -> None:
                 note.insert(position, stem)
 
 
-def get_note_pitch(note: ET.Element) -> str | None:
+def get_sounding_pitch(note: ET.Element) -> tuple[str, str, int] | None:
+    """The pitch element still has the printed octave, apply_octave_lines moves it later."""
     pitch = note.find("pitch")
     if pitch is None:
         return None
-    return "|".join(pitch.findtext(part, "") for part in ("step", "alter", "octave"))
+    octave = int(pitch.findtext("octave", "0"))
+    line = note.get(OCTAVE_LINE_ATTRIBUTE)
+    if line is not None:
+        octave += get_octave_shift(line)
+    return pitch.findtext("step", ""), pitch.findtext("alter", ""), octave
 
 
 def get_slur(note: ET.Element, slur_type: str) -> tuple[ET.Element, ET.Element] | None:
@@ -665,11 +672,11 @@ def tie_event(before: list[ET.Element], after: list[ET.Element]) -> None:
         begins = get_slur(start_note, "start")
         if begins is None:
             continue
-        pitch = get_note_pitch(start_note)
+        pitch = get_sounding_pitch(start_note)
         if pitch is None:
             continue
         for stop_note in after:
-            if get_note_pitch(stop_note) != pitch:
+            if get_sounding_pitch(stop_note) != pitch:
                 continue
             ends = get_slur(stop_note, "stop")
             if ends is None:
@@ -1130,7 +1137,9 @@ def split_mixed_chords(groups: list[SymbolChord]) -> list[SymbolChord]:
             if group.symbols[0].rhythm == "barline" and result[-1].symbols[0].rhythm != "barline":
                 split_barline = False
                 continue
-            result.pop()
+            kinds = (result[-1].symbols[0].rhythm, group.symbols[0].rhythm)
+            if kinds != ("repeatEnd", "repeatStart"):
+                result.pop()
         for part in parts:
             is_notes = part[0].rhythm.startswith(("note", "rest"))
             result.append(SymbolChord(part, group.tuplet_marks if is_notes else {}))

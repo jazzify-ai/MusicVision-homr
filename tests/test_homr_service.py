@@ -110,6 +110,26 @@ def test_homr_failure_returns_structured_error(monkeypatch: MonkeyPatch) -> None
     }
 
 
+def test_manifest_tells_what_is_missing(monkeypatch: MonkeyPatch) -> None:
+    monkeypatch.setenv("HOMR_PRELOAD_MODELS", "false")
+    cut_off = {"code": "STAFF_CUT_OFF", "staff_index": 0, "system": 0, "part": 0}
+
+    def run_with_warning(*, input_path: Path, output_dir: Path, geometry_only: bool) -> list[dict]:
+        _fake_run_homr(input_path=input_path, output_dir=output_dir, geometry_only=geometry_only)
+        return [cut_off]
+
+    for run, expected in ((run_with_warning, [cut_off]), (_fake_run_homr, [])):
+        monkeypatch.setattr(service, "_run_homr", run)
+        with TestClient(service.app) as client:
+            response = client.post(
+                "/v1/omr/upload",
+                data={"job_id": "job-1", "mode": "full"},
+                files={"file": ("preprocessed.png", b"fake-image", "image/png")},
+            )
+        manifest = json.loads(_zip_entries(response.content)["manifest.json"])
+        assert manifest["warnings"] == expected
+
+
 def test_full_upload_includes_decoding_record_when_written(monkeypatch: MonkeyPatch) -> None:
     monkeypatch.setenv("HOMR_PRELOAD_MODELS", "false")
 
