@@ -6,7 +6,11 @@ import numpy as np
 def _calc_number_of_files_to_take(
     data_sources: list[dict[str, Any]], number_of_files: int
 ) -> list[int]:
+    """Share out number_of_files by weight. A source which runs out passes its share on to the
+    others, and asking for more files than there are takes all of them."""
     files_to_take = [0 for _ in data_sources]
+    data_sources = [dict(s) for s in data_sources if s["len"] > 0 and s["weight"] > 0]
+    number_of_files = min(number_of_files, sum(s["len"] for s in data_sources))
     while number_of_files > 0:
         total_weight = sum([s["weight"] for s in data_sources])
         number_of_files_per_source = [
@@ -14,18 +18,11 @@ def _calc_number_of_files_to_take(
         ]
         number_of_files_per_source[-1] = number_of_files - sum(number_of_files_per_source[:-1])
 
-        max_available_ratios = []
-        for i, source in enumerate(data_sources):
-            max_available_ratios.append(min(source["len"] / number_of_files_per_source[i], 1))
-
-        limiting_ratio = min(max_available_ratios)
-        number_of_files_per_source = [int(limiting_ratio * n) for n in number_of_files_per_source]
-
-        for i, n in enumerate(number_of_files_per_source):
+        for source, share in zip(data_sources, number_of_files_per_source, strict=True):
+            n = min(share, source["len"])
             number_of_files -= n
-            ds_id = data_sources[i]["id"]
-            files_to_take[ds_id] += n
-            data_sources[i]["len"] -= n
+            files_to_take[source["id"]] += n
+            source["len"] -= n
 
         data_sources = [s for s in data_sources if s["len"] > 0]
     return files_to_take
