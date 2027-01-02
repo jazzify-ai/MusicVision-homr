@@ -168,6 +168,10 @@ def train_transformer(
 
     config = Config()
     datasets = load_dataset(train_index, config, val_split=0.1)
+    if distribute.is_rank0():
+        os.makedirs(os.path.join(git_root, checkpoint_folder), exist_ok=True)
+        with open(os.path.join(git_root, checkpoint_folder, "validation_index.txt"), "w") as f:
+            f.writelines(datasets["validation_list"])
 
     compile_threshold = 50000
     compile_model = (

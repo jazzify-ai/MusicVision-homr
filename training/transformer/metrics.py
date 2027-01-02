@@ -20,6 +20,10 @@ LOSS_COMPONENTS = [
     "loss_slurs",
 ]
 
+BRANCHES = ["rhythm", "pitch", "lift", "position", "articulations", "slurs"]
+# Details of the pitch branch, only counted with DEBUG_PITCH_RHYTHM_ACCURACY=1
+PITCH_DETAILS = ["pitch_posRhy", "pitch_nonposRhy"]
+
 
 class HomrTrainer(Trainer):
     """
@@ -173,12 +177,18 @@ class HomrTrainer(Trainer):
         for i, k in enumerate(keys):
             d[k] = tensor[i].item()
 
+    def _reset_eval_accumulators(self) -> None:
+        # Every process must reduce the same keys in the same order, even if it
+        # never saw a valid token for one of them, so start all of them at 0.
+        for losses in (self._eval_loss_sum, self._eval_loss_count):
+            losses.clear()
+            losses.update(dict.fromkeys(LOSS_COMPONENTS, 0))
+        for accuracies in (self._acc_correct, self._acc_total):
+            accuracies.clear()
+            accuracies.update(dict.fromkeys(BRANCHES + PITCH_DETAILS, 0))
+
     def evaluation_loop(self, *args, metric_key_prefix="eval", **kwargs):  # type: ignore
-        # Reset eval accumulators
-        self._eval_loss_sum.clear()
-        self._eval_loss_count.clear()
-        self._acc_correct.clear()
-        self._acc_total.clear()
+        self._reset_eval_accumulators()
 
         output = super().evaluation_loop(
             *args,
@@ -209,8 +219,9 @@ class HomrTrainer(Trainer):
                 )
 
         # Overall token-weighted (micro) accuracy
-        total_correct = sum(self._acc_correct.values())
-        total_tokens = sum(self._acc_total.values())
+        # PITCH_DETAILS are left out, their tokens are already part of the pitch branch
+        total_correct = sum(self._acc_correct[k] for k in BRANCHES)
+        total_tokens = sum(self._acc_total[k] for k in BRANCHES)
         if total_tokens > 0:
             output.metrics[f"{metric_key_prefix}_accuracy"] = total_correct / total_tokens
 

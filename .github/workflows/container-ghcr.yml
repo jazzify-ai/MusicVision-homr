@@ -32,11 +32,28 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v6
 
+      # The job itself always runs, so that it can be a required check. Only a change we are sure
+      # does not touch the image skips the build: tags, manual runs and an unknown base build.
+      - name: Check for changed image inputs
+        id: inputs
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          IS_TAG: ${{ startsWith(github.ref, 'refs/tags/') }}
+        run: |
+          build=true
+          if [ "$IS_TAG" = false ] && [ -n "$BASE" ] && git fetch --no-tags --depth=1 origin "$BASE" \
+            && git diff --quiet "$BASE" HEAD -- Dockerfile .dockerignore pyproject.toml README.md \
+              LICENSE MODIFICATIONS.md homr homr_service .github/workflows/container-ghcr.yml; then
+            build=false
+          fi
+          echo "build=$build" | tee -a "$GITHUB_OUTPUT"
+
       - name: Set up Docker Buildx
+        if: steps.inputs.outputs.build == 'true'
         uses: docker/setup-buildx-action@v3
 
       - name: Log in to GHCR
-        if: github.event_name != 'pull_request'
+        if: steps.inputs.outputs.build == 'true' && github.event_name != 'pull_request'
         uses: docker/login-action@v3
         with:
           registry: ${{ env.REGISTRY }}
@@ -45,6 +62,7 @@ jobs:
 
       - name: Extract Docker metadata
         id: meta
+        if: steps.inputs.outputs.build == 'true'
         uses: docker/metadata-action@v5
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
@@ -56,6 +74,7 @@ jobs:
             type=raw,value=${{ inputs.image_tag }},enable=${{ github.event_name == 'workflow_dispatch' && inputs.image_tag != '' }}
 
       - name: Build image
+        if: steps.inputs.outputs.build == 'true'
         uses: docker/build-push-action@v6
         with:
           context: .
